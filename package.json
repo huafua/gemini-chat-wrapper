@@ -1,0 +1,20 @@
+{
+  "name": "cli-web-ui-wrapper",
+  "version": "1.0.0",
+  "description": "Web UI Wrapper for CLI Tools",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "express": "^4.18.2",
+    "jsonwebtoken": "^9.0.2",
+    "marked": "^18.4.4",
+    "node-pty": "^1.0.0",
+    "socket.io": "^4.7.4",
+    "strip-ansi": "^7.1.0"
+  }
+}

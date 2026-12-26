@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gemini CLI Web UI - 網頁版聊天室</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/vendor/marked/marked.umd.js"></script>
+</head>
+<body>
+  <div class="app-background">
+    <!-- 1. 登入 / 註冊 Modal 彈窗 -->
+    <div id="auth-container" class="modal-overlay">
+      <div class="modal-dialog auth-dialog">
+        <div class="modal-header">
+          <div class="brand-logo">✨</div>
+          <h2>Gemini CLI Web UI</h2>
+          <p>以現代化網頁聊天室操作 Gemini 終端機工具</p>
+        </div>
+
+        <div class="auth-tabs">
+          <button id="tab-login" class="tab-btn active">登入</button>
+          <button id="tab-register" class="tab-btn">註冊</button>
+        </div>
+
+        <form id="auth-form">
+          <div class="input-group">
+            <label for="username">使用者名稱</label>
+            <input type="text" id="username" placeholder="請輸入使用者名稱" required autofocus>
+          </div>
+          <div class="input-group">
+            <label for="password">密碼</label>
+            <input type="password" id="password" placeholder="請輸入密碼" required>
+          </div>
+          <div id="auth-error" class="error-msg"></div>
+          <button type="submit" id="auth-submit-btn" class="btn btn-primary btn-block">登入</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- 2. 主應用程式 (浮動卡片 / Modal 風格視窗) -->
+    <div id="app-container" class="main-window-wrapper hidden">
+      <div class="main-window">
+        <!-- 側邊欄 (會話歷史) -->
+        <aside class="sidebar">
+          <div class="sidebar-header">
+            <button id="new-chat-btn" class="btn btn-primary new-chat-btn">
+              <span class="icon">+</span> 新增對話
+            </button>
+          </div>
+          
+          <div class="session-list" id="session-list">
+            <!-- 動態載入會話列表 -->
+          </div>
+
+          <div class="user-profile">
+            <div class="user-info">
+              <div class="avatar-circle">👤</div>
+              <span id="current-user-name" class="username-label">訪客</span>
+            </div>
+            <div class="user-actions">
+              <button id="change-pwd-btn" class="btn-text pwd-btn" title="修改密碼">改密碼</button>
+              <button id="logout-btn" class="btn-text logout-btn" title="登出">登出</button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- 聊天主視窗 -->
+        <main class="chat-main">
+          <header class="chat-header">
+            <div class="header-info">
+              <h3 id="chat-title">選擇或開啟一個對話</h3>
+            </div>
+            <div class="header-controls">
+              <div class="model-select-wrapper">
+                <label for="model-select">🤖 模型：</label>
+                <select id="model-select" class="model-select">
+                  <option value="auto">Auto (自動最佳)</option>
+                  <option value="gemini-3.8-flash" selected>Gemini 3.8 Flash (極速)</option>
+                  <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro Preview (強大推理)</option>
+                  <option value="gemini-2.5-pro">Gemini 2.5 Pro (深度分析)</option>
+                  <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite (輕量速答)</option>
+                </select>
+              </div>
+              <span id="process-status" class="status-badge ready">已就緒</span>
+            </div>
+          </header>
+
+          <!-- 訊息區域 -->
+          <section class="messages-container" id="messages-container">
+            <div class="empty-state" id="empty-state">
+              <div class="empty-illustration">💬</div>
+              <p>點擊左側對話或點擊「新增對話」開始與 Gemini CLI 交談</p>
+            </div>
+          </section>
+
+          <!-- 輸入區域 -->
+          <footer class="chat-footer">
+            <form id="chat-form">
+              <input 
+                type="text" 
+                id="chat-input" 
+                placeholder="輸入問題或指令，按 Enter 送出..." 
+                autocomplete="off" 
+                disabled
+              >
+              <button type="submit" id="send-btn" class="btn btn-primary send-btn" disabled>發送</button>
+            </form>
+          </footer>
+        </main>
+      </div>
+    </div>
+
+    <!-- 3. 自訂互動 Modal: 新增對話 -->
+    <div id="modal-new-chat" class="modal-overlay hidden">
+      <div class="modal-dialog">
+        <div class="modal-header compact">
+          <h3>建立新對話</h3>
+          <p>請輸入對話主題名稱以利後續檢索與續聊</p>
+        </div>
+        <form id="form-new-chat">
+          <div class="input-group">
+            <input type="text" id="new-chat-title" placeholder="例如：討論 React 效能優化" required autofocus>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary modal-cancel-btn">取消</button>
+            <button type="submit" class="btn btn-primary">建立</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- 4. 自訂互動 Modal: 確認操作 (如刪除) -->
+    <div id="modal-confirm" class="modal-overlay hidden">
+      <div class="modal-dialog">
+        <div class="modal-header compact">
+          <h3 id="confirm-title">確認操作</h3>
+          <p id="confirm-message">您確定要執行此操作嗎？</p>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="confirm-cancel-btn" class="btn btn-secondary">取消</button>
+          <button type="button" id="confirm-ok-btn" class="btn btn-danger">確定刪除</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. 自訂互動 Modal: 提示通知 -->
+    <div id="modal-alert" class="modal-overlay hidden">
+      <div class="modal-dialog">
+        <div class="modal-header compact">
+          <h3 id="alert-title">系統提示</h3>
+          <p id="alert-message">訊息內容</p>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="alert-ok-btn" class="btn btn-primary">了解</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. 自訂互動 Modal: 修改密碼 -->
+    <div id="modal-change-password" class="modal-overlay hidden">
+      <div class="modal-dialog">
+        <div class="modal-header compact">
+          <h3>修改帳號密碼</h3>
+          <p>請輸入目前的密碼與欲設定的新密碼</p>
+        </div>
+        <form id="form-change-password">
+          <div class="input-group">
+            <label for="old-password">目前密碼</label>
+            <input type="password" id="old-password" placeholder="請輸入目前的密碼" required>
+          </div>
+          <div class="input-group">
+            <label for="new-password">新密碼</label>
+            <input type="password" id="new-password" placeholder="新密碼至少 4 個字元" required>
+          </div>
+          <div class="input-group">
+            <label for="confirm-new-password">確認新密碼</label>
+            <input type="password" id="confirm-new-password" placeholder="請再次輸入新密碼" required>
+          </div>
+          <div id="change-pwd-error" class="error-msg"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary modal-cancel-btn">取消</button>
+            <button type="submit" class="btn btn-primary">確認修改</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gemini 本地網頁聊天室 | Local Web Chat</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>✨</text></svg>">
+</head>
+<body>
+  <div class="app-layout">
+    <!-- Mobile Overlay -->
+    <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+    <!-- Left Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-icon">✨</div>
+          <div class="brand-text">
+            <h2>Gemini Chat</h2>
+            <span class="badge">Local CLI</span>
+          </div>
+        </div>
+        <button id="btn-new-chat" class="btn-new-chat" title="開啟新對話">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>新對話</span>
+        </button>
+      </div>
+
+      <div class="sessions-section">
+        <div class="sessions-label">歷史對話紀錄</div>
+        <div id="sessions-list" class="sessions-list">
+          <!-- Session items dynamically loaded here -->
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="status-indicator">
+          <span class="status-dot"></span>
+          <span class="status-text">CLI 橋接已連線</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Chat Area -->
+    <main class="chat-container">
+      <!-- Top Navbar -->
+      <header class="chat-header">
+        <button id="btn-toggle-sidebar" class="btn-icon" title="切換側邊欄">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+        <div class="chat-title-group">
+          <h1 id="current-chat-title" class="chat-title">新對話</h1>
+          <span class="model-tag">Gemini CLI 引擎</span>
+        </div>
+        <div class="header-actions">
+          <button id="btn-clear-chat" class="btn-icon" title="清空目前畫面">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Chat Messages Viewport -->
+      <section id="messages-container" class="messages-container">
+        <!-- Welcome Screen shown when no messages -->
+        <div id="welcome-screen" class="welcome-screen">
+          <div class="welcome-sparkle">✨</div>
+          <h2 class="welcome-title">你好，我是本地 Gemini</h2>
+          <p class="welcome-desc">由本地 Gemini CLI 驅動。支援多輪上下文延續與歷史會話儲存，您可以隨時發問或選擇以下範例：</p>
+          <div class="prompt-suggestions">
+            <button class="suggestion-card" data-prompt="幫我寫一個使用 Node.js 原生 http 模組的非同步網頁爬蟲">
+              <span class="card-icon">🕷️</span>
+              <span class="card-text">寫一個 Node.js 原生爬蟲</span>
+            </button>
+            <button class="suggestion-card" data-prompt="請用繁體中文解釋 RESTful API 的核心設計原則與 HTTP 狀態碼規範">
+              <span class="card-icon">🌐</span>
+              <span class="card-text">解釋 RESTful API 設計原則</span>
+            </button>
+            <button class="suggestion-card" data-prompt="請為我規劃一個現代化 Web 應用的架構與安全性防護清單">
+              <span class="card-icon">🛡️</span>
+              <span class="card-text">Web 安全性防護架構清單</span>
+            </button>
+            <button class="suggestion-card" data-prompt="幫我寫一段高效率的 JavaScript 防抖 (debounce) 與節流 (throttle) 函式並附上範例">
+              <span class="card-icon">⚡</span>
+              <span class="card-text">JS 防抖與節流實作教學</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Chat messages list -->
+        <div id="messages-list" class="messages-list"></div>
+
+        <!-- Thinking / Loading Indicator -->
+        <div id="thinking-indicator" class="thinking-bubble" style="display: none;">
+          <div class="avatar-gemini">✨</div>
+          <div class="thinking-content">
+            <div class="thinking-dots">
+              <span></span><span></span><span></span>
+            </div>
+            <span class="thinking-label">Gemini 思考中...</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Chat Input Area -->
+      <footer class="chat-input-area">
+        <form id="chat-form" class="chat-form">
+          <div class="input-wrapper">
+            <textarea
+              id="message-input"
+              class="message-input"
+              placeholder="輸入訊息... (Enter 送出，Shift + Enter 換行)"
+              rows="1"
+              required
+            ></textarea>
+            <button type="submit" id="btn-send" class="btn-send" title="發送訊息" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13"></line>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              </svg>
+            </button>
+          </div>
+        </form>
+        <div class="input-tip">本地執行中 • 資料保存於 ./data/sessions.json</div>
+      </footer>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

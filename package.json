@@ -1,0 +1,19 @@
+{
+  "name": "gemini-web-chat",
+  "version": "1.0.0",
+  "description": "本地端 Gemini CLI 網頁聊天室，零外部 npm 依賴，支援多輪對話與會話儲存",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test_e2e.js"
+  },
+  "keywords": [
+    "gemini",
+    "cli",
+    "chat",
+    "web",
+    "local"
+  ],
+  "author": "",
+  "license": "MIT"
+}

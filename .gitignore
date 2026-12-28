@@ -6,9 +6,11 @@ logs
 *.log
 npm-debug.log*
 
-# Runtime data
+# Runtime and sensitive data
 *.tmp*
 data/*.tmp*
+data/users.json
+data/settings.json
 
 # OS Files
 .DS_Store

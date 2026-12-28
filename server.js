@@ -3,6 +3,30 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
+const { getAdapter, listAdapters } = require('./adapters');
+const {
+  initUsers,
+  findUserByUsername,
+  verifyPassword,
+  createSessionToken,
+  revokeSessionToken,
+  extractTokenFromRequest,
+  getAuthUser,
+  getAllUsers,
+  createUser,
+  setUserDisabled,
+  resetUserPassword,
+  changeUserPassword,
+  deleteUser,
+  sanitizeUser
+} = require('./auth');
+const {
+  initSettings,
+  getUserSettings,
+  saveUserTheme,
+  saveUserProxy,
+  testProxyConnection
+} = require('./settings');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -65,95 +89,16 @@ function processWriteQueue() {
   }
 }
 
-// Bridge to Gemini CLI
-function callGeminiCLI(promptText, timeoutMs = 90000) {
-  return new Promise((resolve, reject) => {
-    const isWin = process.platform === 'win32';
-    const cmd = isWin ? 'cmd.exe' : 'gemini';
-    const args = isWin
-      ? ['/c', 'gemini', '-p', '請閱讀以下對話上下文並接續回答使用者的最新提問：', '-o', 'text']
-      : ['-p', '請閱讀以下對話上下文並接續回答使用者的最新提問：', '-o', 'text'];
-
-    let stdoutData = '';
-    let stderrData = '';
-    let timedOut = false;
-
-    const child = spawn(cmd, args, {
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8', LANG: 'C.UTF-8' }
-    });
-
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-
-    child.stdout.on('data', chunk => {
-      stdoutData += chunk;
-    });
-
-    child.stderr.on('data', chunk => {
-      stderrData += chunk;
-    });
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGTERM');
-      reject(new Error(`Gemini CLI 執行逾時（超過 ${Math.round(timeoutMs / 1000)} 秒）`));
-    }, timeoutMs);
-
-    child.on('error', err => {
-      clearTimeout(timer);
-      reject(new Error(`無法啟動 Gemini CLI: ${err.message}`));
-    });
-
-    child.on('close', code => {
-      clearTimeout(timer);
-      if (timedOut) return;
-
-      const cleanStdout = stripAnsi(stdoutData).trim();
-      const cleanStderr = stripAnsi(stderrData).trim();
-
-      if (code !== 0 && !cleanStdout) {
-        return reject(new Error(cleanStderr || `Gemini CLI 異常退出 (代碼 ${code})`));
-      }
-
-      resolve(cleanStdout || '(Gemini 沒有回傳任何文字)');
-    });
-
-    // Write prompt into stdin
-    try {
-      child.stdin.write(promptText, 'utf8');
-      child.stdin.end();
-    } catch (writeErr) {
-      clearTimeout(timer);
-      reject(new Error(`寫入 Gemini CLI 輸入流失敗: ${writeErr.message}`));
-    }
-  });
-}
-
-// Build prompt with conversation history (N rounds)
-function buildPrompt(historyMessages, currentMessage, maxRounds = 10) {
-  const recentMessages = historyMessages.slice(-maxRounds * 2);
-  if (recentMessages.length === 0) {
-    return currentMessage;
-  }
-
-  let prompt = '以下是我們先前的對話紀錄，請根據上下文繼續回答最後一個問題：\n\n';
-  for (const msg of recentMessages) {
-    const roleLabel = msg.role === 'user' ? 'User' : 'Assistant';
-    prompt += `${roleLabel}: ${msg.content}\n\n`;
-  }
-  prompt += `User: ${currentMessage}\n\nAssistant:\n`;
-  return prompt;
-}
-
 // HTTP Helpers
-function sendJson(res, statusCode, data) {
+function sendJson(res, statusCode, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type'
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    ...extraHeaders
   });
   res.end(body);
 }
@@ -253,26 +198,239 @@ const server = http.createServer(async (req, res) => {
   const pathname = urlObj.pathname;
 
   try {
-    // API: GET /api/sessions -> List all sessions
+    const authUser = getAuthUser(req);
+
+    // ==========================================
+    // Auth APIs
+    // ==========================================
+
+    // API: POST /api/auth/login -> User login
+    if (req.method === 'POST' && pathname === '/api/auth/login') {
+      const body = await readJsonBody(req);
+      const { username, password } = body;
+      if (!username || !password) {
+        return sendError(res, 400, '請輸入帳號名稱與密碼');
+      }
+      const user = findUserByUsername(username);
+      if (!user) {
+        return sendError(res, 401, '帳號名稱或密碼錯誤');
+      }
+      if (user.disabled) {
+        return sendError(res, 403, '此帳號已被停用，請聯絡系統管理員');
+      }
+      if (!verifyPassword(password, user.passwordHash, user.salt)) {
+        return sendError(res, 401, '帳號名稱或密碼錯誤');
+      }
+
+      const token = createSessionToken(user);
+      return sendJson(res, 200, {
+        token,
+        user: sanitizeUser(user)
+      }, {
+        'Set-Cookie': `auth_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`
+      });
+    }
+
+    // API: POST /api/auth/logout -> User logout
+    if (req.method === 'POST' && pathname === '/api/auth/logout') {
+      const token = extractTokenFromRequest(req);
+      revokeSessionToken(token);
+      return sendJson(res, 200, { success: true }, {
+        'Set-Cookie': `auth_token=; Path=/; HttpOnly; Max-Age=0`
+      });
+    }
+
+    // API: GET /api/auth/me -> Current user info with personal settings
+    if (req.method === 'GET' && pathname === '/api/auth/me') {
+      if (!authUser) {
+        return sendError(res, 401, '尚未登入或認證已過期');
+      }
+      const settings = getUserSettings(authUser.id);
+      return sendJson(res, 200, {
+        ...authUser,
+        settings
+      });
+    }
+
+    // API: POST /api/auth/change-password -> User changes own password
+    if (req.method === 'POST' && pathname === '/api/auth/change-password') {
+      if (!authUser) {
+        return sendError(res, 401, '請先登入後再進行密碼修改');
+      }
+      const body = await readJsonBody(req);
+      const { oldPassword, newPassword } = body;
+      try {
+        await changeUserPassword(authUser.id, oldPassword, newPassword);
+        return sendJson(res, 200, { success: true, message: '密碼修改成功' });
+      } catch (err) {
+        return sendError(res, 400, err.message);
+      }
+    }
+
+    // ==========================================
+    // User-Level Settings APIs (Theme & Proxy)
+    // ==========================================
+
+    // API: GET /api/settings/theme -> Get current user's theme ('dark' | 'light')
+    if (req.method === 'GET' && pathname === '/api/settings/theme') {
+      const userId = authUser ? authUser.id : 'default';
+      const settings = getUserSettings(userId);
+      return sendJson(res, 200, { theme: settings.theme });
+    }
+
+    // API: POST /api/settings/theme -> Set current user's theme ('dark' | 'light')
+    if (req.method === 'POST' && pathname === '/api/settings/theme') {
+      if (!authUser) {
+        return sendError(res, 401, '請先登入後再變更主題設定');
+      }
+      const body = await readJsonBody(req);
+      const savedTheme = await saveUserTheme(authUser.id, body.theme);
+      return sendJson(res, 200, { success: true, theme: savedTheme });
+    }
+
+    // API: GET /api/settings/proxy -> Get current user's proxy settings
+    if (req.method === 'GET' && pathname === '/api/settings/proxy') {
+      const userId = authUser ? authUser.id : 'default';
+      const settings = getUserSettings(userId);
+      return sendJson(res, 200, settings.proxy);
+    }
+
+    // API: POST /api/settings/proxy -> Save current user's proxy settings
+    if (req.method === 'POST' && pathname === '/api/settings/proxy') {
+      if (!authUser) {
+        return sendError(res, 401, '請先登入後再變更代理伺服器設定');
+      }
+      const body = await readJsonBody(req);
+      const proxy = await saveUserProxy(authUser.id, body);
+      return sendJson(res, 200, { success: true, proxy });
+    }
+
+    // API: POST /api/settings/proxy/test -> Test proxy connectivity
+    if (req.method === 'POST' && pathname === '/api/settings/proxy/test') {
+      if (!authUser) {
+        return sendError(res, 401, '請先登入後再測試代理連線');
+      }
+      const body = await readJsonBody(req);
+      try {
+        const result = await testProxyConnection(body.proxyUrl);
+        return sendJson(res, 200, result);
+      } catch (err) {
+        return sendError(res, 400, err.message);
+      }
+    }
+
+    // ==========================================
+    // Admin Account Management APIs (admin only)
+    // ==========================================
+
+    // API: GET /api/admin/users -> List all users
+    if (req.method === 'GET' && pathname === '/api/admin/users') {
+      if (!authUser || authUser.role !== 'admin') {
+        return sendError(res, 403, '只有系統管理員有權限存取帳號管理列表');
+      }
+      const users = await getAllUsers();
+      return sendJson(res, 200, users);
+    }
+
+    // API: POST /api/admin/users -> Create new user
+    if (req.method === 'POST' && pathname === '/api/admin/users') {
+      if (!authUser || authUser.role !== 'admin') {
+        return sendError(res, 403, '只有系統管理員有權限建立新帳號');
+      }
+      const body = await readJsonBody(req);
+      try {
+        const newUser = await createUser(body);
+        return sendJson(res, 201, newUser);
+      } catch (err) {
+        return sendError(res, 400, err.message);
+      }
+    }
+
+    // API: PUT /api/admin/users/:id/status -> Enable/Disable user
+    const userStatusMatch = pathname.match(/^\/api\/admin\/users\/([a-zA-Z0-9_-]+)\/status$/);
+    if (req.method === 'PUT' && userStatusMatch) {
+      if (!authUser || authUser.role !== 'admin') {
+        return sendError(res, 403, '只有系統管理員有權限變更帳號啟用狀態');
+      }
+      const targetUserId = userStatusMatch[1];
+      const body = await readJsonBody(req);
+      try {
+        const updatedUser = await setUserDisabled(targetUserId, body.disabled, authUser.id);
+        return sendJson(res, 200, updatedUser);
+      } catch (err) {
+        return sendError(res, 400, err.message);
+      }
+    }
+
+    // API: POST /api/admin/users/:id/reset-password -> Reset user password
+    const userResetMatch = pathname.match(/^\/api\/admin\/users\/([a-zA-Z0-9_-]+)\/reset-password$/);
+    if (req.method === 'POST' && userResetMatch) {
+      if (!authUser || authUser.role !== 'admin') {
+        return sendError(res, 403, '只有系統管理員有權限重置使用者密碼');
+      }
+      const targetUserId = userResetMatch[1];
+      const body = await readJsonBody(req);
+      try {
+        const updatedUser = await resetUserPassword(targetUserId, body.newPassword);
+        return sendJson(res, 200, { success: true, user: updatedUser });
+      } catch (err) {
+        return sendError(res, 400, err.message);
+      }
+    }
+
+    // API: DELETE /api/admin/users/:id -> Delete user
+    const userDeleteMatch = pathname.match(/^\/api\/admin\/users\/([a-zA-Z0-9_-]+)$/);
+    if (req.method === 'DELETE' && userDeleteMatch) {
+      if (!authUser || authUser.role !== 'admin') {
+        return sendError(res, 403, '只有系統管理員有權限刪除帳號');
+      }
+      const targetUserId = userDeleteMatch[1];
+      try {
+        await deleteUser(targetUserId, authUser.id);
+        return sendJson(res, 200, { success: true, id: targetUserId });
+      } catch (err) {
+        return sendError(res, 400, err.message);
+      }
+    }
+
+    // API: GET /api/clis -> List available CLI adapters
+    if (req.method === 'GET' && pathname === '/api/clis') {
+      const clis = await listAdapters();
+      return sendJson(res, 200, clis);
+    }
+
+    // API: GET /api/sessions -> List sessions belonging to current user
     if (req.method === 'GET' && pathname === '/api/sessions') {
+      if (!authUser) {
+        return sendError(res, 401, '請先登入後再檢視對話紀錄');
+      }
       const sessions = loadSessions();
       const list = Object.values(sessions)
+        .filter(s => s.userId === authUser.id || (!s.userId && authUser.role === 'admin'))
         .map(s => ({
           id: s.id,
           title: s.title || '新對話',
+          cli: s.cli || 'gemini',
           updatedAt: s.updatedAt || Date.now()
         }))
         .sort((a, b) => b.updatedAt - a.updatedAt);
       return sendJson(res, 200, list);
     }
 
-    // API: POST /api/sessions -> Create a new session
+    // API: POST /api/sessions -> Create a new session bound to current user
     if (req.method === 'POST' && pathname === '/api/sessions') {
+      if (!authUser) {
+        return sendError(res, 401, '請先登入後再建立對話');
+      }
       const body = await readJsonBody(req).catch(() => ({}));
       const newId = crypto.randomUUID();
+      const customTitle = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 50) : '新對話';
       const newSession = {
         id: newId,
-        title: body.title || '新對話',
+        userId: authUser.id,
+        title: customTitle,
+        isCustomTitle: customTitle !== '新對話',
+        cli: body.cli || 'gemini',
         updatedAt: Date.now(),
         messages: []
       };
@@ -284,34 +442,87 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 201, newSession);
     }
 
-    // API: GET /api/sessions/:id -> Get specific session
+    // API: PUT /api/sessions/:id/title -> Rename session title
+    const sessionTitleMatch = pathname.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)\/title$/);
+    if (req.method === 'PUT' && sessionTitleMatch) {
+      if (!authUser) {
+        return sendError(res, 401, '請先登入後再修改會話名稱');
+      }
+      const id = sessionTitleMatch[1];
+      const body = await readJsonBody(req);
+      const { title } = body;
+      if (!title || typeof title !== 'string' || !title.trim()) {
+        return sendError(res, 400, '對話名稱不能為空');
+      }
+
+      const sessions = loadSessions();
+      const session = sessions[id];
+      if (!session) {
+        return sendError(res, 404, '會話不存在');
+      }
+      if (session.userId && session.userId !== authUser.id) {
+        return sendError(res, 403, '您無權修改其他使用者的對話名稱');
+      }
+
+      session.title = title.trim().slice(0, 50);
+      session.isCustomTitle = true;
+      session.updatedAt = Date.now();
+      await saveSessions(sessions);
+
+      return sendJson(res, 200, {
+        success: true,
+        session: {
+          id: session.id,
+          title: session.title,
+          updatedAt: session.updatedAt
+        }
+      });
+    }
+
+    // API: GET /api/sessions/:id -> Get specific session (isolated by user)
     const getSessionMatch = pathname.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)$/);
     if (req.method === 'GET' && getSessionMatch) {
+      if (!authUser) {
+        return sendError(res, 401, '請先登入後再檢視對話紀錄');
+      }
       const id = getSessionMatch[1];
       const sessions = loadSessions();
       const session = sessions[id];
       if (!session) {
         return sendError(res, 404, '會話不存在');
       }
+      if (session.userId && session.userId !== authUser.id) {
+        return sendError(res, 403, '您無權存取其他使用者的對話紀錄');
+      }
       return sendJson(res, 200, session);
     }
 
-    // API: DELETE /api/sessions/:id -> Delete specific session
+    // API: DELETE /api/sessions/:id -> Delete specific session (isolated by user)
     if (req.method === 'DELETE' && getSessionMatch) {
+      if (!authUser) {
+        return sendError(res, 401, '請先登入後再執行刪除');
+      }
       const id = getSessionMatch[1];
       const sessions = loadSessions();
-      if (!sessions[id]) {
+      const session = sessions[id];
+      if (!session) {
         return sendError(res, 404, '欲刪除的會話不存在');
+      }
+      if (session.userId && session.userId !== authUser.id) {
+        return sendError(res, 403, '您無權刪除其他使用者的對話紀錄');
       }
       delete sessions[id];
       await saveSessions(sessions);
       return sendJson(res, 200, { success: true, id });
     }
 
-    // API: POST /api/chat -> Chat with Gemini
+    // API: POST /api/chat -> Chat with selected CLI via Adapter
     if (req.method === 'POST' && pathname === '/api/chat') {
+      if (!authUser) {
+        return sendError(res, 401, '請先登入後再發送對話訊息');
+      }
       const body = await readJsonBody(req);
-      let { sessionId, message } = body;
+      let { sessionId, message, cli, title } = body;
 
       if (!message || typeof message !== 'string' || !message.trim()) {
         return sendError(res, 400, '訊息內容不能為空');
@@ -320,12 +531,18 @@ const server = http.createServer(async (req, res) => {
       message = message.trim();
       const sessions = loadSessions();
 
-      // Ensure session exists or auto-create
+      // Ensure session exists or auto-create with userId
       if (!sessionId || !sessions[sessionId]) {
         sessionId = crypto.randomUUID();
+        const initialTitle = (typeof title === 'string' && title.trim())
+          ? title.trim().slice(0, 50)
+          : (message.slice(0, 18) + (message.length > 18 ? '...' : ''));
         sessions[sessionId] = {
           id: sessionId,
-          title: message.slice(0, 18) + (message.length > 18 ? '...' : ''),
+          userId: authUser.id,
+          title: initialTitle,
+          isCustomTitle: Boolean(title && title.trim()),
+          cli: cli || 'gemini',
           updatedAt: Date.now(),
           messages: []
         };
@@ -333,21 +550,39 @@ const server = http.createServer(async (req, res) => {
 
       const session = sessions[sessionId];
 
-      // Update session title if it's the first message or currently default
-      if ((!session.title || session.title === '新對話') && session.messages.length === 0) {
+      // Check session ownership
+      if (session.userId && session.userId !== authUser.id) {
+        return sendError(res, 403, '您無權向其他使用者的對話發送訊息');
+      }
+      if (!session.userId) {
+        session.userId = authUser.id;
+      }
+
+      // Update session CLI if user changed it in UI
+      if (cli) {
+        session.cli = cli;
+      } else if (!session.cli) {
+        session.cli = 'gemini';
+      }
+
+      // Update session title if not already custom titled and currently default
+      if (!session.isCustomTitle && (!session.title || session.title === '新對話') && session.messages.length === 0) {
         session.title = message.slice(0, 18) + (message.length > 18 ? '...' : '');
       }
 
-      // Assemble prompt with history
-      const prompt = buildPrompt(session.messages || [], message, 10);
+      // Get appropriate CLI Adapter
+      const adapter = getAdapter(session.cli);
 
-      // Call Gemini CLI
+      // Assemble prompt with history
+      const prompt = adapter.buildPrompt(session.messages || [], message, 10);
+
+      // Execute through CLI Adapter (with user-isolated proxy environment)
       let reply = '';
       try {
-        reply = await callGeminiCLI(prompt);
+        reply = await adapter.execute(prompt, 90000, { userId: session.userId || authUser.id });
       } catch (cliErr) {
-        console.error('[Gemini CLI Error]:', cliErr.message);
-        return sendError(res, 500, `Gemini CLI 呼叫失敗: ${cliErr.message}`);
+        console.error(`[${adapter.name} Error]:`, cliErr.message);
+        return sendError(res, 500, `${adapter.name} 呼叫失敗: ${cliErr.message}`);
       }
 
       const now = Date.now();
@@ -359,7 +594,10 @@ const server = http.createServer(async (req, res) => {
       session.messages.push({
         role: 'model',
         content: reply,
-        timestamp: now + 1
+        timestamp: now + 1,
+        cli: adapter.id,
+        cliName: adapter.name,
+        cliIcon: adapter.icon
       });
       session.updatedAt = Date.now();
 
@@ -369,7 +607,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         sessionId,
         reply,
-        title: session.title
+        title: session.title,
+        cli: adapter.id,
+        cliName: adapter.name,
+        cliIcon: adapter.icon
       });
     }
 
@@ -385,10 +626,16 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`===========================================`);
-  console.log(`🚀 本地 Gemini Web Chat 伺服器已啟動！`);
-  console.log(`🌐 網址: http://localhost:${PORT}`);
-  console.log(`📁 數據儲存目錄: ${DATA_DIR}`);
-  console.log(`===========================================`);
-});
+async function bootstrap() {
+  await initUsers();
+  await initSettings();
+  server.listen(PORT, () => {
+    console.log(`===========================================`);
+    console.log(`🚀 本地多代理網頁聊天室伺服器已啟動！`);
+    console.log(`🌐 網址: http://localhost:${PORT}`);
+    console.log(`📁 數據儲存目錄: ${DATA_DIR}`);
+    console.log(`===========================================`);
+  });
+}
+
+bootstrap();

@@ -576,11 +576,26 @@ const server = http.createServer(async (req, res) => {
       // Assemble prompt with history
       const prompt = adapter.buildPrompt(session.messages || [], message, 10);
 
-      // Execute through CLI Adapter (with user-isolated proxy environment)
+      // Abort controller linked to client connection closing
+      const abortController = new AbortController();
+      req.on('close', () => {
+        if (!res.writableEnded) {
+          abortController.abort();
+        }
+      });
+
+      // Execute through CLI Adapter (with user-isolated proxy environment & abort signal)
       let reply = '';
       try {
-        reply = await adapter.execute(prompt, 90000, { userId: session.userId || authUser.id });
+        reply = await adapter.execute(prompt, 90000, {
+          userId: session.userId || authUser.id,
+          signal: abortController.signal
+        });
       } catch (cliErr) {
+        if (abortController.signal.aborted) {
+          console.log(`[${adapter.name}] 用戶中斷了生成請求`);
+          return; // Connection already closed by client
+        }
         console.error(`[${adapter.name} Error]:`, cliErr.message);
         return sendError(res, 500, `${adapter.name} 呼叫失敗: ${cliErr.message}`);
       }

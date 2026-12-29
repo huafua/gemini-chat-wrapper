@@ -34,9 +34,7 @@
   const sidebarUsername = document.getElementById('sidebar-username');
   const sidebarUserRole = document.getElementById('sidebar-user-role');
   const userDropdownMenu = document.getElementById('user-dropdown-menu');
-  const btnOpenTheme = document.getElementById('btn-open-theme');
-  const btnOpenProxy = document.getElementById('btn-open-proxy');
-  const btnOpenAdmin = document.getElementById('btn-open-admin');
+  const btnOpenSettings = document.getElementById('btn-open-settings');
   const btnOpenChangePwd = document.getElementById('btn-open-change-pwd');
   const btnLogout = document.getElementById('btn-logout');
   const btnOpenLogin = document.getElementById('btn-open-login');
@@ -98,6 +96,7 @@
   let currentCli = 'gemini';
   let currentUser = null;
   let customNewSessionTitle = null;
+  let currentAbortController = null;
 
   // Initialize
   init();
@@ -192,22 +191,36 @@
       closeSidebarOnMobile();
     });
 
-    // Form Submit
+    // Form Submit (Or stop thinking if sending)
     chatForm.addEventListener('submit', (e) => {
       e.preventDefault();
-      handleSend();
+      if (isSending) {
+        stopThinking();
+      } else {
+        handleSend();
+      }
+    });
+
+    btnSend.addEventListener('click', (e) => {
+      if (isSending) {
+        e.preventDefault();
+        e.stopPropagation();
+        stopThinking();
+      }
     });
 
     // Textarea Auto-Resize and Enter-to-Send
     messageInput.addEventListener('input', () => {
       adjustTextareaHeight();
-      btnSend.disabled = !messageInput.value.trim() || isSending;
+      if (!isSending) {
+        btnSend.disabled = !messageInput.value.trim();
+      }
     });
 
     messageInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        if (!btnSend.disabled && !isSending) {
+        if (!isSending && !btnSend.disabled) {
           handleSend();
         }
       }
@@ -374,25 +387,14 @@
       pwdOld.focus();
     });
 
-    btnOpenTheme.addEventListener('click', () => {
+    btnOpenSettings.addEventListener('click', () => {
       closeUserDropdown();
-      switchAdminTab('tab-theme');
       openModal('modal-admin');
       loadThemeSettings();
-    });
-
-    btnOpenProxy.addEventListener('click', () => {
-      closeUserDropdown();
-      switchAdminTab('tab-proxy');
-      openModal('modal-admin');
       loadProxySettings();
-    });
-
-    btnOpenAdmin.addEventListener('click', () => {
-      closeUserDropdown();
-      switchAdminTab('tab-users');
-      openModal('modal-admin');
-      loadUsersList();
+      if (currentUser && currentUser.role === 'admin') {
+        loadUsersList();
+      }
     });
 
     // Close buttons on Modals
@@ -623,22 +625,19 @@
         applyTheme(currentUser.settings.theme);
       }
 
-      // Proxy Settings is available to all authenticated users
-      btnOpenProxy.style.display = 'flex';
+      // System Settings is available to all authenticated users
+      btnOpenSettings.style.display = 'flex';
 
       if (currentUser.role === 'admin') {
-        btnOpenAdmin.style.display = 'flex';
         tabBtnUsers.style.display = 'inline-block';
       } else {
-        btnOpenAdmin.style.display = 'none';
         tabBtnUsers.style.display = 'none';
       }
       closeModal('modal-login');
     } else {
       sidebarUserPanel.style.display = 'none';
       btnOpenLogin.style.display = 'flex';
-      btnOpenAdmin.style.display = 'none';
-      btnOpenProxy.style.display = 'none';
+      btnOpenSettings.style.display = 'none';
       openModal('modal-login');
     }
   }
@@ -1085,14 +1084,59 @@
     }
   }
 
+  // Dynamic Send/Stop Button State
+  function setButtonState(isStop) {
+    if (isStop) {
+      btnSend.className = 'btn-send btn-stop';
+      btnSend.title = '點擊停止思考';
+      btnSend.disabled = false;
+      btnSend.innerHTML = `
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+          <rect x="5" y="5" width="14" height="14" rx="2"></rect>
+        </svg>
+      `;
+    } else {
+      btnSend.className = 'btn-send';
+      btnSend.title = '發送訊息';
+      btnSend.disabled = !messageInput.value.trim();
+      btnSend.innerHTML = `
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="22" y1="2" x2="11" y2="13"></line>
+          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+        </svg>
+      `;
+    }
+  }
+
+  // Stop thinking handler
+  function stopThinking() {
+    if (currentAbortController) {
+      currentAbortController.abort();
+      currentAbortController = null;
+    }
+    thinkingIndicator.style.display = 'none';
+    isSending = false;
+    messageInput.disabled = false;
+    setButtonState(false);
+    appendMessageRow(
+      'model',
+      '*(已手動停止思考)*',
+      Date.now(),
+      { id: currentCli, name: getSelectedCliName(), icon: getSelectedCliIcon() }
+    );
+    showToast('已中斷思考');
+    scrollToBottom();
+    messageInput.focus();
+  }
+
   // Handle Send Message
   async function handleSend() {
     const text = messageInput.value.trim();
     if (!text || isSending) return;
 
     isSending = true;
-    btnSend.disabled = true;
     messageInput.disabled = true;
+    setButtonState(true); // Transform send button into red Stop button
 
     // Hide welcome screen
     welcomeScreen.style.display = 'none';
@@ -1113,10 +1157,13 @@
     thinkingIndicator.style.display = 'flex';
     scrollToBottom();
 
+    currentAbortController = new AbortController();
+
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: currentAbortController.signal,
         body: JSON.stringify({
           sessionId: currentSessionId,
           message: text,
@@ -1152,6 +1199,9 @@
       // Refresh session list
       await fetchSessions();
     } catch (err) {
+      if (err.name === 'AbortError' || (currentAbortController && currentAbortController.signal.aborted)) {
+        return; // Already handled by stopThinking()
+      }
       console.error(err);
       appendMessageRow(
         'model',
@@ -1161,10 +1211,11 @@
       );
       showToast(err.message, true);
     } finally {
+      currentAbortController = null;
       thinkingIndicator.style.display = 'none';
       isSending = false;
       messageInput.disabled = false;
-      btnSend.disabled = !messageInput.value.trim();
+      setButtonState(false);
       scrollToBottom();
       messageInput.focus();
     }

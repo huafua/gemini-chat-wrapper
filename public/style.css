@@ -1123,6 +1123,24 @@ body {
   transform: scale(1.04);
 }
 
+.btn-send.btn-stop {
+  background: #ef4444;
+  color: #fff;
+  opacity: 1 !important;
+  cursor: pointer;
+  animation: pulseStop 1.8s infinite ease-in-out;
+}
+
+.btn-send.btn-stop:hover {
+  background: #dc2626;
+  transform: scale(1.08);
+}
+
+@keyframes pulseStop {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+  50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+}
+
 .btn-send:disabled {
   opacity: 0.35;
   cursor: not-allowed;
@@ -1238,6 +1256,12 @@ body {
     width: 100%;
     max-width: 100%;
   }
+
+  .modal-wide .modal-card {
+    min-height: auto;
+    height: auto;
+    max-height: 90vh;
+  }
 }
 
 /* User Info Bar & Header Action Buttons */
@@ -1317,7 +1341,13 @@ body {
 }
 
 .modal-wide .modal-card {
-  max-width: 760px;
+  max-width: 780px;
+  width: 100%;
+  min-height: 580px;
+  height: 620px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
 }
 
 .modal-confirm-card {
@@ -1567,11 +1597,58 @@ input:checked + .slider:before {
 
 .tab-pane {
   display: none;
-  padding: 20px;
+  padding: 0;
+  flex: 1;
+  overflow: hidden;
+  height: 100%;
 }
 
 .tab-pane.active {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  animation: tabContentFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes tabContentFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tab-form-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  flex: 1;
+  overflow: hidden;
+  padding: 0;
+}
+
+.tab-scroll-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tab-pinned-footer {
+  flex-shrink: 0;
+  padding: 14px 24px;
+  background: var(--bg-card);
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 0 !important;
+  z-index: 10;
 }
 
 /* Admin Sub Card & Table */

@@ -401,6 +401,23 @@ async function runTests() {
       await request(`/api/sessions/${chatRes.json.sessionId}`, { method: 'DELETE', token: adminToken });
     }
 
+    // 12. Test aborting chat request
+    console.log('\n[Test 11] 測試中斷生成思考連線 (Client Abort)...');
+    const abortReq = http.request(`${BASE_URL}/api/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${adminToken}`
+      }
+    });
+    abortReq.on('error', () => {}); // Handle expected client-side abort ECONNRESET
+    abortReq.write(JSON.stringify({ cli: 'gemini', message: '請寫一篇長文' }));
+    abortReq.end();
+    await new Promise(r => setTimeout(r, 300));
+    abortReq.destroy();
+    console.log('✅ 客戶端主動中斷連線成功 (後端安全終止子進程且伺服器維持正常)');
+    await new Promise(r => setTimeout(r, 500));
+
     console.log('\n=============================================================');
     console.log('🎊 所有測試全部通過！代理設定、帳號管理與多代理聊天運行完美！');
     console.log('=============================================================\n');

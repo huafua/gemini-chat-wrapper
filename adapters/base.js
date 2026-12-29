@@ -6,6 +6,20 @@ function stripAnsi(str) {
   return str.replace(/[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g, '');
 }
 
+// Helper to kill process tree cleanly on Windows/Linux
+function killProcess(child) {
+  if (!child || !child.pid) return;
+  if (process.platform === 'win32') {
+    try {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false });
+    } catch (_) {
+      child.kill('SIGTERM');
+    }
+  } else {
+    child.kill('SIGTERM');
+  }
+}
+
 class BaseCliAdapter {
   /**
    * @param {string} id - Unique identifier (e.g. 'gemini', 'copilot')
@@ -115,9 +129,25 @@ class BaseCliAdapter {
 
       const timer = setTimeout(() => {
         timedOut = true;
-        child.kill('SIGTERM');
+        killProcess(child);
         reject(new Error(`${this.name} 執行逾時（超過 ${Math.round(timeoutMs / 1000)} 秒）`));
       }, timeoutMs);
+
+      let isAborted = false;
+      if (options.signal) {
+        if (options.signal.aborted) {
+          isAborted = true;
+          clearTimeout(timer);
+          killProcess(child);
+          return reject(new Error('用戶已停止思考'));
+        }
+        options.signal.addEventListener('abort', () => {
+          isAborted = true;
+          clearTimeout(timer);
+          killProcess(child);
+          reject(new Error('用戶已停止思考'));
+        });
+      }
 
       child.on('error', (err) => {
         clearTimeout(timer);
@@ -126,7 +156,7 @@ class BaseCliAdapter {
 
       child.on('close', (code) => {
         clearTimeout(timer);
-        if (timedOut) return;
+        if (timedOut || isAborted) return;
 
         const cleanStdout = this.cleanOutput(stdoutData, stderrData);
         const cleanStderr = stripAnsi(stderrData).trim();

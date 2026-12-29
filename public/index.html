@@ -59,17 +59,9 @@
 
           <!-- Floating Dropdown Menu -->
           <div id="user-dropdown-menu" class="user-dropdown-menu" style="display: none;">
-            <button type="button" id="btn-open-theme" class="dropdown-item" title="設定介面主題與外觀">
-              <span class="action-icon">🎨</span>
-              <span class="action-text">主題設定</span>
-            </button>
-            <button type="button" id="btn-open-proxy" class="dropdown-item" title="設定網路代理伺服器">
-              <span class="action-icon">🌐</span>
-              <span class="action-text">代理設定</span>
-            </button>
-            <button type="button" id="btn-open-admin" class="dropdown-item" title="帳號權限管理" style="display: none;">
-              <span class="action-icon">👥</span>
-              <span class="action-text">帳號管理</span>
+            <button type="button" id="btn-open-settings" class="dropdown-item" title="系統設定（外觀主題、網路代理與帳號管理）">
+              <span class="action-icon">⚙️</span>
+              <span class="action-text">系統設定</span>
             </button>
             <button type="button" id="btn-open-change-pwd" class="dropdown-item" title="修改個人密碼">
               <span class="action-icon">🔑</span>
@@ -254,11 +246,11 @@
     </div>
   </div>
 
-  <!-- Modal: Admin Management Console (Proxy + Users) -->
+  <!-- Modal: System Settings Console (Theme + Proxy + Users) -->
   <div id="modal-admin" class="modal-overlay modal-wide" style="display: none;">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 class="modal-title">⚙️ 系統管理控制台</h3>
+        <h3 class="modal-title">⚙️ 系統設定</h3>
         <button class="btn-close-modal" data-close="modal-admin">&times;</button>
       </div>
 
@@ -271,21 +263,23 @@
 
       <!-- Tab Content: Theme Settings -->
       <div id="tab-theme" class="tab-pane active">
-        <form id="form-theme" class="modal-form">
-          <div class="form-group">
-            <label>請選擇介面主題：</label>
-            <div style="display: flex; gap: 16px; margin-top: 8px;">
-              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-main);">
-                <input type="radio" name="theme-choice" value="dark" checked>
-                🌙 深色主題 (Dark Mode)
-              </label>
-              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-main);">
-                <input type="radio" name="theme-choice" value="light">
-                ☀️ 淺色主題 (Light Mode)
-              </label>
+        <form id="form-theme" class="modal-form tab-form-layout">
+          <div class="tab-scroll-body">
+            <div class="form-group">
+              <label>請選擇介面主題：</label>
+              <div style="display: flex; gap: 16px; margin-top: 8px;">
+                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-main);">
+                  <input type="radio" name="theme-choice" value="dark" checked>
+                  🌙 深色主題 (Dark Mode)
+                </label>
+                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-main);">
+                  <input type="radio" name="theme-choice" value="light">
+                  ☀️ 淺色主題 (Light Mode)
+                </label>
+              </div>
             </div>
           </div>
-          <div class="modal-footer">
+          <div class="modal-footer tab-pinned-footer">
             <button type="submit" class="btn-primary">儲存主題設定</button>
           </div>
         </form>
@@ -293,36 +287,38 @@
 
       <!-- Tab Content: Proxy Settings -->
       <div id="tab-proxy" class="tab-pane">
-        <form id="form-proxy" class="modal-form">
-          <div class="form-checkbox-group">
-            <label class="switch">
-              <input type="checkbox" id="proxy-enabled">
-              <span class="slider round"></span>
-            </label>
-            <span class="checkbox-label">啟用代理伺服器（自動注入至所有 Agent CLI 的執行環境變數）</span>
+        <form id="form-proxy" class="modal-form tab-form-layout">
+          <div class="tab-scroll-body">
+            <div class="form-checkbox-group">
+              <label class="switch">
+                <input type="checkbox" id="proxy-enabled">
+                <span class="slider round"></span>
+              </label>
+              <span class="checkbox-label">啟用代理伺服器（自動注入至所有 Agent CLI 的執行環境變數）</span>
+            </div>
+
+            <div class="form-group">
+              <label for="proxy-http">HTTP 代理伺服器網址</label>
+              <input type="text" id="proxy-http" class="form-input" placeholder="例如 http://127.0.0.1:7890 或 http://user:pass@10.0.0.1:3128">
+              <small class="form-tip">將自動配置 HTTP_PROXY 與 http_proxy 環境變數</small>
+            </div>
+
+            <div class="form-group">
+              <label for="proxy-https">HTTPS 代理伺服器網址（留空則沿用 HTTP 代理）</label>
+              <input type="text" id="proxy-https" class="form-input" placeholder="例如 http://127.0.0.1:7890">
+              <small class="form-tip">將自動配置 HTTPS_PROXY、https_proxy、ALL_PROXY 環境變數</small>
+            </div>
+
+            <div class="form-group">
+              <label for="proxy-no">不使用代理的清單 (NO_PROXY)</label>
+              <input type="text" id="proxy-no" class="form-input" placeholder="localhost,127.0.0.1">
+              <small class="form-tip">以逗號分隔的域名或 IP 清單</small>
+            </div>
+
+            <div id="proxy-test-result" class="test-result-box" style="display: none;"></div>
           </div>
 
-          <div class="form-group">
-            <label for="proxy-http">HTTP 代理伺服器網址</label>
-            <input type="text" id="proxy-http" class="form-input" placeholder="例如 http://127.0.0.1:7890 或 http://user:pass@10.0.0.1:3128">
-            <small class="form-tip">將自動配置 HTTP_PROXY 與 http_proxy 環境變數</small>
-          </div>
-
-          <div class="form-group">
-            <label for="proxy-https">HTTPS 代理伺服器網址（留空則沿用 HTTP 代理）</label>
-            <input type="text" id="proxy-https" class="form-input" placeholder="例如 http://127.0.0.1:7890">
-            <small class="form-tip">將自動配置 HTTPS_PROXY、https_proxy、ALL_PROXY 環境變數</small>
-          </div>
-
-          <div class="form-group">
-            <label for="proxy-no">不使用代理的清單 (NO_PROXY)</label>
-            <input type="text" id="proxy-no" class="form-input" placeholder="localhost,127.0.0.1">
-            <small class="form-tip">以逗號分隔的域名或 IP 清單</small>
-          </div>
-
-          <div id="proxy-test-result" class="test-result-box" style="display: none;"></div>
-
-          <div class="modal-footer">
+          <div class="modal-footer tab-pinned-footer">
             <button type="button" id="btn-test-proxy" class="btn-secondary">測試代理連線</button>
             <button type="submit" class="btn-primary">儲存代理設定</button>
           </div>
@@ -331,38 +327,40 @@
 
       <!-- Tab Content: User Accounts Management -->
       <div id="tab-users" class="tab-pane">
-        <!-- Create User Section -->
-        <div class="admin-sub-card">
-          <h4 class="sub-card-title">➕ 建立新帳號</h4>
-          <form id="form-create-user" class="inline-form">
-            <input type="text" id="new-username" class="form-input" placeholder="帳號名稱" required>
-            <input type="password" id="new-password" class="form-input" placeholder="初始密碼 (≥4字元)" minlength="4" required>
-            <select id="new-role" class="form-input form-select">
-              <option value="user">一般使用者 (User)</option>
-              <option value="admin">系統管理員 (Admin)</option>
-            </select>
-            <button type="submit" class="btn-primary">建立帳號</button>
-          </form>
-        </div>
+        <div class="tab-scroll-body">
+          <!-- Create User Section -->
+          <div class="admin-sub-card">
+            <h4 class="sub-card-title">➕ 建立新帳號</h4>
+            <form id="form-create-user" class="inline-form">
+              <input type="text" id="new-username" class="form-input" placeholder="帳號名稱" required>
+              <input type="password" id="new-password" class="form-input" placeholder="初始密碼 (≥4字元)" minlength="4" required>
+              <select id="new-role" class="form-input form-select">
+                <option value="user">一般使用者 (User)</option>
+                <option value="admin">系統管理員 (Admin)</option>
+              </select>
+              <button type="submit" class="btn-primary">建立帳號</button>
+            </form>
+          </div>
 
-        <!-- Users List Table -->
-        <div class="admin-sub-card">
-          <h4 class="sub-card-title">📋 系統使用者名冊</h4>
-          <div class="table-responsive">
-            <table class="admin-table">
-              <thead>
-                <tr>
-                  <th>帳號</th>
-                  <th>角色權限</th>
-                  <th>狀態</th>
-                  <th>建立日期</th>
-                  <th>操作管理</th>
-                </tr>
-              </thead>
-              <tbody id="users-table-body">
-                <!-- Dynamically loaded users -->
-              </tbody>
-            </table>
+          <!-- Users List Table -->
+          <div class="admin-sub-card" style="margin-bottom: 0;">
+            <h4 class="sub-card-title">📋 系統使用者名冊</h4>
+            <div class="table-responsive">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>帳號</th>
+                    <th>角色權限</th>
+                    <th>狀態</th>
+                    <th>建立日期</th>
+                    <th>操作管理</th>
+                  </tr>
+                </thead>
+                <tbody id="users-table-body">
+                  <!-- Dynamically loaded users -->
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
